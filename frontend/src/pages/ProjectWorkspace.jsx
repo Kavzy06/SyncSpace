@@ -36,6 +36,7 @@ import {
   GripVertical,
   Trash2,
   Loader2,
+  Users,
 } from "lucide-react";
 
 // -------------------- CONSTANTS --------------------
@@ -308,6 +309,8 @@ function ProjectWorkspace() {
   const [activeTab, setActiveTab] = useState("comments");
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [onlineMembers, setOnlineMembers] = useState([]);
+  const [presenceConnected, setPresenceConnected] = useState(false);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -465,6 +468,72 @@ function ProjectWorkspace() {
 
     return () => {
       client.deactivate();
+    };
+  }, [projectId, loadedProjectId]);
+
+  // -------------------- REAL-TIME TEAM PRESENCE --------------------
+  // Presence uses its own STOMP connection. Do not merge this with the task
+  // connection above: task synchronization remains isolated and unchanged.
+  useEffect(() => {
+    if (!projectId || loadedProjectId !== projectId) return;
+
+    let disposed = false;
+
+    const presenceClient = new Client({
+      webSocketFactory: () => new SockJS("http://localhost:8080/ws"),
+      reconnectDelay: 5000,
+      onConnect: () => {
+        if (disposed) return;
+
+        presenceClient.subscribe(
+          `/topic/workspaces/${projectId}/presence`,
+          (message) => {
+            try {
+              const event = JSON.parse(message.body);
+              if (event.projectId !== projectId) return;
+
+              if (event.eventType === "PRESENCE_UPDATED") {
+                setOnlineMembers(Array.isArray(event.members) ? event.members : []);
+              }
+            } catch (error) {
+              console.error("Could not process presence update:", error);
+            }
+          }
+        );
+
+        // Subscribe first, then announce this browser session.
+        presenceClient.publish({
+          destination: "/app/presence.join",
+          body: JSON.stringify({
+            projectId,
+            displayName: "Kavya",
+          }),
+        });
+
+        setPresenceConnected(true);
+      },
+      onDisconnect: () => {
+        setPresenceConnected(false);
+      },
+      onStompError: (frame) => {
+        console.error(
+          "SyncSpace presence WebSocket error:",
+          frame.headers?.message || frame.body
+        );
+      },
+      onWebSocketError: (error) => {
+        console.error("SyncSpace presence connection error:", error);
+        setPresenceConnected(false);
+      },
+    });
+
+    presenceClient.activate();
+
+    return () => {
+      disposed = true;
+      setPresenceConnected(false);
+      setOnlineMembers([]);
+      presenceClient.deactivate();
     };
   }, [projectId, loadedProjectId]);
 
@@ -843,6 +912,32 @@ function ProjectWorkspace() {
             <p className="mt-2 max-w-xl text-sm text-[#958675]">
               {project.description}
             </p>
+
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="flex -space-x-2">
+                {onlineMembers.slice(0, 5).map((member) => (
+                  <div
+                    key={member.sessionId}
+                    title={`${member.displayName} is online`}
+                    className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#F8E9D3] bg-[#B9DAD2] text-[10px] font-bold text-[#355E58]"
+                  >
+                    {member.initials || member.displayName?.slice(0, 1) || "?"}
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5 text-xs text-[#81715F]">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    presenceConnected ? "bg-[#5AAB7B]" : "bg-[#C5A98B]"
+                  }`}
+                />
+                <Users size={13} />
+                <span>
+                  {onlineMembers.length} online
+                </span>
+              </div>
+            </div>
           </div>
 
           <button

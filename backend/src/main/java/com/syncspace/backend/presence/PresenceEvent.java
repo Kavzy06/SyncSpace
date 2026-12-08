@@ -7,5 +7,9 @@ public record PresenceEvent(
     String projectId,
     List<PresenceMember> members
 ) {
-    public record PresenceMember(String sessionId, String displayName, String initials) {}
+    public record PresenceMember(
+        String sessionId,
+        String displayName,
+        String initials
+    ) {}
 }

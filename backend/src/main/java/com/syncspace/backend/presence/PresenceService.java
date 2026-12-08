@@ -1,73 +1,105 @@
 package com.syncspace.backend.presence;
 
-import java.util.ArrayList;
+import com.syncspace.backend.presence.PresenceEvent.PresenceMember;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.stereotype.Service;
+
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-
-import org.springframework.messaging.simp.SimpMessagingTemplate;
-import org.springframework.stereotype.Service;
 
 @Service
 public class PresenceService {
 
     private final SimpMessagingTemplate messagingTemplate;
 
-    // projectId -> (websocket sessionId -> member)
-    private final ConcurrentMap<String, ConcurrentMap<String, PresenceEvent.PresenceMember>> membersByProject =
-        new ConcurrentHashMap<>();
+    // projectId -> (STOMP sessionId -> member)
+    private final ConcurrentMap<String, ConcurrentMap<String, PresenceMember>>
+        membersByProject = new ConcurrentHashMap<>();
 
-    // websocket sessionId -> projectId, used for disconnect cleanup
-    private final ConcurrentMap<String, String> projectBySession = new ConcurrentHashMap<>();
+    // STOMP sessionId -> projectId
+    private final ConcurrentMap<String, String> projectBySession =
+        new ConcurrentHashMap<>();
 
     public PresenceService(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
     }
 
-    public void join(String sessionId, String projectId, String displayName) {
-        if (sessionId == null || projectId == null || projectId.isBlank()) return;
+    public void join(String projectId, String sessionId, String displayName) {
+        if (isBlank(projectId) || isBlank(sessionId)) return;
 
-        leave(sessionId);
+        String safeName = isBlank(displayName) ? "Guest" : displayName.trim();
 
-        String safeName = (displayName == null || displayName.isBlank())
-            ? "Guest"
-            : displayName.trim();
+        // If this same STOMP session changes workspace, remove its old presence.
+        String previousProject = projectBySession.put(sessionId, projectId);
+        if (previousProject != null && !previousProject.equals(projectId)) {
+            removeFromProject(previousProject, sessionId);
+        }
 
-        String initials = safeName.substring(0, 1).toUpperCase();
+        ConcurrentMap<String, PresenceMember> projectMembers =
+            membersByProject.computeIfAbsent(
+                projectId, ignored -> new ConcurrentHashMap<>());
 
-        membersByProject
-            .computeIfAbsent(projectId, key -> new ConcurrentHashMap<>())
-            .put(sessionId, new PresenceEvent.PresenceMember(sessionId, safeName, initials));
+        projectMembers.put(
+            sessionId,
+            new PresenceMember(sessionId, safeName, initialsFor(safeName))
+        );
 
-        projectBySession.put(sessionId, projectId);
         broadcast(projectId);
     }
 
     public void leave(String sessionId) {
-        if (sessionId == null) return;
+        if (isBlank(sessionId)) return;
 
         String projectId = projectBySession.remove(sessionId);
-        if (projectId == null) return;
-
-        ConcurrentMap<String, PresenceEvent.PresenceMember> members = membersByProject.get(projectId);
-        if (members != null) {
-            members.remove(sessionId);
-            if (members.isEmpty()) {
-                membersByProject.remove(projectId, members);
-            }
+        if (projectId != null) {
+            removeFromProject(projectId, sessionId);
         }
+    }
+
+    private void removeFromProject(String projectId, String sessionId) {
+        ConcurrentMap<String, PresenceMember> projectMembers =
+            membersByProject.get(projectId);
+
+        if (projectMembers == null) return;
+
+        projectMembers.remove(sessionId);
+
+        if (projectMembers.isEmpty()) {
+            membersByProject.remove(projectId, projectMembers);
+        }
+
         broadcast(projectId);
     }
 
     private void broadcast(String projectId) {
-        ConcurrentMap<String, PresenceEvent.PresenceMember> current = membersByProject.get(projectId);
-        List<PresenceEvent.PresenceMember> snapshot = current == null
+        ConcurrentMap<String, PresenceMember> projectMembers =
+            membersByProject.get(projectId);
+
+        List<PresenceMember> members = projectMembers == null
             ? List.of()
-            : new ArrayList<>(current.values());
+            : List.copyOf(projectMembers.values());
+
+        PresenceEvent event =
+            new PresenceEvent("PRESENCE_UPDATED", projectId, members);
 
         messagingTemplate.convertAndSend(
             "/topic/workspaces/" + projectId + "/presence",
-            new PresenceEvent("PRESENCE_UPDATED", projectId, snapshot)
+            event
         );
+    }
+
+    private String initialsFor(String name) {
+        String[] parts = name.trim().split("\\s+");
+        if (parts.length == 1) {
+            return parts[0].substring(0, 1).toUpperCase();
+        }
+
+        return (parts[0].substring(0, 1)
+            + parts[parts.length - 1].substring(0, 1)).toUpperCase();
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }
