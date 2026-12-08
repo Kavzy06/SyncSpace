@@ -1,5 +1,8 @@
 C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\BackendApplication.java
 C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\config\WebSocketConfig.java
+C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\presence\PresenceController.java
+C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\presence\PresenceEvent.java
+C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\presence\PresenceService.java
 C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\SecurityConfig.java
 C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\task\Task.java
 C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\task\TaskController.java

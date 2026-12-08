@@ -42,6 +42,11 @@ import {
 
 const API_BASE = "http://localhost:8080/api/tasks";
 
+// Reuse the same migration request if React StrictMode runs the loading effect twice.
+// Keep resolved promises for this page session so a second, already-started empty
+// database read cannot trigger a second import after the first import completes.
+const taskMigrationPromises = new Map();
+
 const columns = [
   { id: "todo", title: "To Do", color: "bg-[#D9B6D9]" },
   { id: "progress", title: "In Progress", color: "bg-[#EBA4A2]" },
@@ -340,30 +345,38 @@ function ProjectWorkspace() {
         // One-time migration: import this project's old browser-saved tasks
         // if the backend does not contain any yet.
         if (!Array.isArray(serverTasks) || serverTasks.length === 0) {
-          const oldTasks = JSON.parse(
-            localStorage.getItem(`syncspace-tasks-${projectId}`) || "null"
-          );
-          const tasksToImport = Array.isArray(oldTasks) && oldTasks.length
-            ? oldTasks
-            : initialTasks;
+          let migrationPromise = taskMigrationPromises.get(projectId);
 
-          serverTasks = await Promise.all(tasksToImport.map(async (task) => {
-            const response = await fetch(API_BASE, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                title: task.title,
-                description: task.description || "",
-                status: task.status || "todo",
-                priority: task.priority || "Medium",
-                assignee: task.assignee || "K",
-                dueDate: task.dueDate || null,
-                projectId,
-              }),
-            });
-            if (!response.ok) throw new Error("Could not import starter tasks");
-            return response.json();
-          }));
+          if (!migrationPromise) {
+            const oldTasks = JSON.parse(
+              localStorage.getItem(`syncspace-tasks-${projectId}`) || "null"
+            );
+            const tasksToImport = Array.isArray(oldTasks) && oldTasks.length
+              ? oldTasks
+              : initialTasks;
+
+            migrationPromise = Promise.all(tasksToImport.map(async (task) => {
+              const response = await fetch(API_BASE, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  title: task.title,
+                  description: task.description || "",
+                  status: task.status || "todo",
+                  priority: task.priority || "Medium",
+                  assignee: task.assignee || "K",
+                  dueDate: task.dueDate || null,
+                  projectId,
+                }),
+              });
+              if (!response.ok) throw new Error("Could not import starter tasks");
+              return response.json();
+            }));
+
+            taskMigrationPromises.set(projectId, migrationPromise);
+          }
+
+          serverTasks = await migrationPromise;
         }
 
         if (cancelled) return;
