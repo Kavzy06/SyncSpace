@@ -32,6 +32,8 @@ import {
   History,
   Send,
   GripVertical,
+  Trash2,
+  Loader2,
 } from "lucide-react";
 
 // -------------------- CONSTANTS --------------------
@@ -297,6 +299,8 @@ function ProjectWorkspace() {
   const [commentText, setCommentText] = useState("");
   const [activity, setActivity] = useState([]);
   const [activeTab, setActiveTab] = useState("comments");
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -381,6 +385,9 @@ function ProjectWorkspace() {
     return () => { cancelled = true; };
   }, [projectId]);
 
+  // Tasks are stored in PostgreSQL. Comments and activity are currently
+  // browser-local until their backend endpoints are implemented.
+
   // -------------------- SAVE DATA SAFELY --------------------
 
   useEffect(() => {
@@ -452,7 +459,7 @@ function ProjectWorkspace() {
 
   const handleSaveTask = async (e) => {
     e.preventDefault();
-    if (!newTask.title.trim()) return;
+    if (!newTask.title.trim() || isSaving) return;
 
     const payload = {
       title: newTask.title.trim(),
@@ -464,6 +471,8 @@ function ProjectWorkspace() {
       projectId,
     };
 
+    setIsSaving(true);
+
     try {
       if (editingTask) {
         const response = await fetch(`${API_BASE}/${editingTask.id}`, {
@@ -471,7 +480,8 @@ function ProjectWorkspace() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        if (!response.ok) throw new Error("Task update failed");
+        if (!response.ok) throw new Error(`Task update failed (${response.status})`);
+
         const savedTask = await response.json();
         const changes = [];
         if (editingTask.title !== payload.title) changes.push("title");
@@ -479,26 +489,87 @@ function ProjectWorkspace() {
         if (editingTask.priority !== payload.priority) changes.push("priority");
         if (editingTask.assignee !== payload.assignee) changes.push("assignee");
         if (editingTask.status !== payload.status) changes.push("status");
-        if (editingTask.dueDate !== payload.dueDate) changes.push("due date");
-        setTasks((previous) => previous.map((task) =>
-          task.id === editingTask.id ? { ...savedTask, id: Number(savedTask.id) } : task
-        ));
-        if (changes.length) addActivity(editingTask.id, `updated "${payload.title}": ${changes.join(", ")}`);
+        if ((editingTask.dueDate || null) !== payload.dueDate) changes.push("due date");
+
+        setTasks((previous) =>
+          previous.map((task) =>
+            task.id === editingTask.id
+              ? { ...savedTask, id: Number(savedTask.id) }
+              : task
+          )
+        );
+
+        if (changes.length) {
+          addActivity(editingTask.id, `updated "${payload.title}": ${changes.join(", ")}`);
+        }
       } else {
         const response = await fetch(API_BASE, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        if (!response.ok) throw new Error("Task creation failed");
+        if (!response.ok) throw new Error(`Task creation failed (${response.status})`);
+
         const savedTask = await response.json();
-        setTasks((previous) => [...previous, { ...savedTask, id: Number(savedTask.id) }]);
+        setTasks((previous) => [
+          ...previous,
+          { ...savedTask, id: Number(savedTask.id) },
+        ]);
         addActivity(Number(savedTask.id), `created task "${savedTask.title}"`);
       }
+
       closeModal();
     } catch (error) {
-      console.error(error);
+      console.error("Could not save task:", error);
       alert(`Could not save task: ${error.message}`);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // -------------------- DELETE TASK --------------------
+
+  const handleDeleteTask = async () => {
+    if (!editingTask || isDeleting) return;
+
+    const confirmed = window.confirm(
+      `Delete "${editingTask.title}"? This action cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setIsDeleting(true);
+
+    try {
+      const response = await fetch(`${API_BASE}/${editingTask.id}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok) {
+        throw new Error(`Task deletion failed (${response.status})`);
+      }
+
+      const deletedTaskId = editingTask.id;
+
+      setTasks((previous) =>
+        previous.filter((task) => task.id !== deletedTaskId)
+      );
+
+      setComments((previous) => {
+        const next = { ...previous };
+        delete next[deletedTaskId];
+        return next;
+      });
+
+      setActivity((previous) =>
+        previous.filter((item) => item.taskId !== deletedTaskId)
+      );
+
+      closeModal();
+    } catch (error) {
+      console.error("Could not delete task:", error);
+      alert(`Could not delete task: ${error.message}`);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -919,21 +990,48 @@ function ProjectWorkspace() {
                 </div>
               </div>
 
-              <div className="flex justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={closeModal}
-                  className="rounded-xl border border-[#E6D5BF] px-5 py-2.5 text-sm font-medium text-[#81715F]"
-                >
-                  Cancel
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div>
+                  {editingTask && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteTask}
+                      disabled={isDeleting || isSaving}
+                      className="flex items-center gap-2 rounded-xl border border-[#E9B8B2] px-4 py-2.5 text-sm font-semibold text-[#A64F4A] transition hover:bg-[#FBE8E5] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isDeleting ? (
+                        <Loader2 size={15} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={15} />
+                      )}
+                      {isDeleting ? "Deleting..." : "Delete Task"}
+                    </button>
+                  )}
+                </div>
 
-                <button
-                  type="submit"
-                  className="rounded-xl bg-[#648DAD] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#527B9B]"
-                >
-                  {editingTask ? "Save Changes" : "Create Task"}
-                </button>
+                <div className="flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={closeModal}
+                    disabled={isSaving || isDeleting}
+                    className="rounded-xl border border-[#E6D5BF] px-5 py-2.5 text-sm font-medium text-[#81715F] disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={isSaving || isDeleting || !newTask.title.trim()}
+                    className="flex items-center gap-2 rounded-xl bg-[#648DAD] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#527B9B] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isSaving && <Loader2 size={15} className="animate-spin" />}
+                    {isSaving
+                      ? "Saving..."
+                      : editingTask
+                        ? "Save Changes"
+                        : "Create Task"}
+                  </button>
+                </div>
               </div>
             </form>
 
