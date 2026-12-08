@@ -1,5 +1,7 @@
 
 import { useEffect, useState } from "react";
+import { Client } from "@stomp/stompjs";
+import SockJS from "sockjs-client";
 import { useParams, useNavigate } from "react-router-dom";
 
 import {
@@ -385,6 +387,74 @@ function ProjectWorkspace() {
     return () => { cancelled = true; };
   }, [projectId]);
 
+  // -------------------- REAL-TIME TASK UPDATES --------------------
+
+  useEffect(() => {
+    if (!projectId || loadedProjectId !== projectId) return;
+
+    const client = new Client({
+      webSocketFactory: () => new SockJS("http://localhost:8080/ws"),
+      reconnectDelay: 5000,
+      onConnect: () => {
+        client.subscribe(`/topic/workspaces/${projectId}`, (message) => {
+          try {
+            const event = JSON.parse(message.body);
+
+            if (event.projectId !== projectId) return;
+
+            if (event.eventType === "TASK_CREATED" && event.task) {
+              setTasks((previous) => {
+                if (previous.some((task) => task.id === Number(event.task.id))) {
+                  return previous;
+                }
+                return [...previous, { ...event.task, id: Number(event.task.id) }];
+              });
+            }
+
+            if (event.eventType === "TASK_UPDATED" && event.task) {
+              setTasks((previous) =>
+                previous.map((task) =>
+                  task.id === Number(event.task.id)
+                    ? { ...event.task, id: Number(event.task.id) }
+                    : task
+                )
+              );
+            }
+
+            if (event.eventType === "TASK_DELETED") {
+              const deletedId = Number(event.taskId);
+              setTasks((previous) =>
+                previous.filter((task) => task.id !== deletedId)
+              );
+              setComments((previous) => {
+                const next = { ...previous };
+                delete next[deletedId];
+                return next;
+              });
+              setActivity((previous) =>
+                previous.filter((item) => item.taskId !== deletedId)
+              );
+            }
+          } catch (error) {
+            console.error("Could not process live task update:", error);
+          }
+        });
+      },
+      onStompError: (frame) => {
+        console.error("SyncSpace WebSocket error:", frame.headers?.message || frame.body);
+      },
+      onWebSocketError: (error) => {
+        console.error("SyncSpace WebSocket connection error:", error);
+      },
+    });
+
+    client.activate();
+
+    return () => {
+      client.deactivate();
+    };
+  }, [projectId, loadedProjectId]);
+
   // Tasks are stored in PostgreSQL. Comments and activity are currently
   // browser-local until their backend endpoints are implemented.
 
@@ -511,10 +581,23 @@ function ProjectWorkspace() {
         if (!response.ok) throw new Error(`Task creation failed (${response.status})`);
 
         const savedTask = await response.json();
-        setTasks((previous) => [
-          ...previous,
-          { ...savedTask, id: Number(savedTask.id) },
-        ]);
+        // The WebSocket broadcast can arrive before or after this REST
+        // response. Upsert by database ID so either arrival order adds the
+        // task only once in this tab.
+        setTasks((previous) => {
+          const normalizedTask = { ...savedTask, id: Number(savedTask.id) };
+          const alreadyExists = previous.some(
+            (task) => Number(task.id) === normalizedTask.id
+          );
+
+          if (alreadyExists) {
+            return previous.map((task) =>
+              Number(task.id) === normalizedTask.id ? normalizedTask : task
+            );
+          }
+
+          return [...previous, normalizedTask];
+        });
         addActivity(Number(savedTask.id), `created task "${savedTask.title}"`);
       }
 
