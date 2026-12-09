@@ -351,11 +351,11 @@ function Dashboard() {
 
   return (
     <div className="min-h-screen bg-[#F0D9BA] p-3 md:p-5">
-      <div className="mx-auto flex min-h-[calc(100vh-40px)] max-w-[1600px] overflow-hidden rounded-[24px] border border-[#E4CBAA] bg-[#F8E9D3] shadow-xl">
+      <div className="mx-auto flex min-h-[calc(100vh-24px)] max-w-[1600px] overflow-hidden rounded-[20px] border border-[#E4CBAA] bg-[#F8E9D3] shadow-xl sm:min-h-[calc(100vh-40px)] sm:rounded-[24px]">
 
-        <main className="min-w-0 flex-1 px-5 py-7 md:px-8">
+        <main className="min-w-0 flex-1 px-4 py-5 sm:px-5 sm:py-7 md:px-8">
 
-          <header className="mb-9 flex flex-wrap items-center justify-between gap-4">
+          <header className="mb-7 flex flex-col items-stretch justify-between gap-4 sm:mb-9 sm:flex-row sm:items-center">
             <div>
               <p className="text-xs font-medium text-[#A18C74]">
                 WORKSPACE / OVERVIEW
@@ -366,15 +366,15 @@ function Dashboard() {
               </h1>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-2 rounded-xl border border-[#E8D8C4] bg-[#FFF9EF] px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-[#E8D8C4] bg-[#FFF9EF] px-3 py-2 sm:flex-none">
                 <Search size={16} className="text-[#A18C74]" />
 
                 <input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search projects..."
-                  className="w-36 bg-transparent text-xs outline-none placeholder:text-[#A18C74]"
+                  className="w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-[#A18C74] sm:w-36"
                 />
 
                 {searchQuery && (
@@ -386,7 +386,7 @@ function Dashboard() {
 
               <button
                 onClick={() => setShowModal(true)}
-                className="flex items-center gap-2 rounded-xl bg-[#648DAD] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#527B9B]"
+                className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#648DAD] px-4 py-2.5 text-xs font-semibold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#527B9B] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#648DAD] focus-visible:ring-offset-2"
               >
                 <Plus size={15} />
                 New Project
@@ -417,7 +417,7 @@ function Dashboard() {
             </div>
           </div>
 
-          <div className="flex items-start gap-7">
+          <div className="flex min-w-0 items-start gap-5 2xl:gap-7">
             <section className="min-w-0 flex-1">
               {filteredProjects.length > 0 ? (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-3">
@@ -467,7 +467,7 @@ function Dashboard() {
           <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-[#E8D8C4] pt-4 text-[11px] text-[#9C8B76]">
             <span>© 2026 SyncSpace Workspace</span>
 
-            <span className="flex items-center gap-2">
+            <span className="flex flex-wrap items-center gap-2">
               <CheckCircle2 size={13} />
               All changes saved
               <CircleHelp size={14} />
@@ -477,11 +477,11 @@ function Dashboard() {
 
         {showModal && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#42372B]/40 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#42372B]/40 p-3 backdrop-blur-sm sm:p-4"
             onClick={() => setShowModal(false)}
           >
             <div
-              className="w-full max-w-md rounded-3xl border border-[#EADCC9] bg-[#FFF9EF] p-7 shadow-2xl"
+              className="my-4 w-full max-w-md rounded-3xl border border-[#EADCC9] bg-[#FFF9EF] p-5 shadow-2xl sm:my-6 sm:p-7"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mb-6 flex items-start justify-between">

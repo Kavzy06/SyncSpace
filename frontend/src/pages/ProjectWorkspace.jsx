@@ -1096,8 +1096,8 @@ function ProjectWorkspace() {
   // -------------------- UI --------------------
 
   return (
-    <div className="min-h-screen bg-[#F8E9D3] px-5 py-7 md:px-8">
-      <header className="mb-8">
+    <div className="min-h-screen bg-[#F8E9D3] px-3 py-4 sm:px-5 sm:py-6 md:px-8">
+      <header className="mb-6 sm:mb-8">
         <button
           onClick={() => navigate("/")}
           className="mb-5 flex items-center gap-2 text-xs font-medium text-[#8C7B67] hover:text-[#648DAD]"
@@ -1112,7 +1112,7 @@ function ProjectWorkspace() {
               WORKSPACE / PROJECTS / {project.name.toUpperCase()}
             </p>
 
-            <h1 className="mt-2 text-3xl font-bold text-[#35332E]">
+            <h1 className="mt-2 break-words text-2xl font-bold text-[#35332E] sm:text-3xl">
               {project.name}
             </h1>
 
@@ -1149,7 +1149,7 @@ function ProjectWorkspace() {
 
           <button
             onClick={() => openCreateModal()}
-            className="flex items-center gap-2 rounded-xl bg-[#648DAD] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#527B9B]"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#648DAD] px-4 py-3 text-sm font-semibold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#527B9B] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#648DAD] focus-visible:ring-offset-2 sm:w-auto"
           >
             <Plus size={17} />
             Add Task
@@ -1167,7 +1167,7 @@ function ProjectWorkspace() {
         ].map(([label, value, Icon]) => (
           <div
             key={label}
-            className="rounded-2xl border border-[#EADCC9] bg-[#FFF9EF] p-4"
+            className="rounded-2xl border border-[#EADCC9] bg-[#FFF9EF] p-4 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md"
           >
             <div className="flex items-center justify-between">
               <p className="text-xs text-[#958675]">{label}</p>
@@ -1183,14 +1183,14 @@ function ProjectWorkspace() {
 
       {/* BOARD NAVIGATION AND SEARCH */}
 
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-6 flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
         <div className="flex gap-2">
           {["Board", "Calendar", "Timeline"].map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setActiveView(tab)}
-              className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              className={`shrink-0 rounded-xl px-4 py-2 text-xs font-semibold transition duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#648DAD] focus-visible:ring-offset-2 ${
                 activeView === tab
                   ? "bg-[#648DAD] text-white shadow-sm"
                   : "bg-[#F1E3D0] text-[#81715F] hover:bg-[#E8D8C4]"
@@ -1201,14 +1201,14 @@ function ProjectWorkspace() {
           ))}
         </div>
 
-        <div className="flex items-center gap-2 rounded-xl border border-[#E8D8C4] bg-[#FFF9EF] px-3 py-2">
+        <div className="flex w-full items-center gap-2 rounded-xl border border-[#E8D8C4] bg-[#FFF9EF] px-3 py-2 sm:w-auto">
           <Search size={15} className="text-[#A18C74]" />
 
           <input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search tasks..."
-            className="w-32 bg-transparent text-xs outline-none"
+            className="min-w-0 flex-1 bg-transparent text-xs outline-none sm:w-40 sm:flex-none"
           />
         </div>
       </div>
@@ -1221,7 +1221,7 @@ function ProjectWorkspace() {
           collisionDetection={closestCorners}
           onDragEnd={handleDragEnd}
         >
-          <div className="flex flex-col gap-4 lg:flex-row">
+          <div className="flex flex-col items-stretch gap-4 lg:flex-row lg:items-start">
             {columns.map((column) => (
               <DroppableColumn
                 key={column.id}
@@ -1239,7 +1239,7 @@ function ProjectWorkspace() {
       )}
 
       {activeView === "Calendar" && (
-        <div className="rounded-2xl border border-[#EADCC9] bg-[#FFF9EF] p-5 shadow-sm">
+        <div className="rounded-2xl border border-[#EADCC9] bg-[#FFF9EF] p-4 shadow-sm sm:p-5">
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h2 className="font-semibold text-[#494239]">Task calendar</h2>
@@ -1270,7 +1270,7 @@ function ProjectWorkspace() {
       )}
 
       {activeView === "Timeline" && (
-        <div className="rounded-2xl border border-[#EADCC9] bg-[#FFF9EF] p-5 shadow-sm">
+        <div className="rounded-2xl border border-[#EADCC9] bg-[#FFF9EF] p-4 shadow-sm sm:p-5">
           <div className="mb-5">
             <h2 className="font-semibold text-[#494239]">Project timeline</h2>
             <p className="mt-1 text-xs text-[#958675]">A chronological view of tasks and deadlines</p>
@@ -1307,7 +1307,7 @@ function ProjectWorkspace() {
           onClick={closeModal}
         >
           <div
-            className="my-6 w-full max-w-xl rounded-3xl border border-[#EADCC9] bg-[#FFF9EF] p-6 shadow-2xl"
+            className="my-4 w-full max-w-xl rounded-3xl border border-[#EADCC9] bg-[#FFF9EF] p-4 shadow-2xl sm:my-6 sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-6 flex items-start justify-between">
@@ -1365,7 +1365,7 @@ function ProjectWorkspace() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-2 block text-sm font-semibold text-[#51483D]">
                     Priority
@@ -1410,7 +1410,7 @@ function ProjectWorkspace() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-2 block text-sm font-semibold text-[#51483D]">
                     Status
@@ -1472,7 +1472,7 @@ function ProjectWorkspace() {
                   )}
                 </div>
 
-                <div className="flex justify-end gap-3">
+                <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto sm:gap-3">
                   <button
                     type="button"
                     onClick={closeModal}
@@ -1502,7 +1502,7 @@ function ProjectWorkspace() {
 
             {editingTask && (
               <div className="mt-7 border-t border-[#EADCC9] pt-5">
-                <div className="mb-4 flex gap-2">
+                <div className="mb-4 flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => setActiveTab("comments")}
