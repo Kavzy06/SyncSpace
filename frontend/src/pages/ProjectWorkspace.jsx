@@ -299,6 +299,7 @@ function ProjectWorkspace() {
   const [loadedProjectId, setLoadedProjectId] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [activeView, setActiveView] = useState("Board");
   const [showModal, setShowModal] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [newTask, setNewTask] = useState(emptyTask);
@@ -1187,10 +1188,12 @@ function ProjectWorkspace() {
           {["Board", "Calendar", "Timeline"].map((tab) => (
             <button
               key={tab}
-              className={`rounded-xl px-4 py-2 text-xs font-semibold ${
-                tab === "Board"
-                  ? "bg-[#648DAD] text-white"
-                  : "bg-[#F1E3D0] text-[#81715F]"
+              type="button"
+              onClick={() => setActiveView(tab)}
+              className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                activeView === tab
+                  ? "bg-[#648DAD] text-white shadow-sm"
+                  : "bg-[#F1E3D0] text-[#81715F] hover:bg-[#E8D8C4]"
               }`}
             >
               {tab}
@@ -1212,26 +1215,89 @@ function ProjectWorkspace() {
 
       {/* KANBAN BOARD */}
 
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCorners}
-        onDragEnd={handleDragEnd}
-      >
-        <div className="flex flex-col gap-4 lg:flex-row">
-          {columns.map((column) => (
-            <DroppableColumn
-              key={column.id}
-              column={column}
-              tasks={filteredTasks.filter(
-                (task) => task.status === column.id
-              )}
-              onEdit={handleEditTask}
-              onStatusChange={updateTaskStatus}
-              comments={comments}
-            />
-          ))}
+      {activeView === "Board" && (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCorners}
+          onDragEnd={handleDragEnd}
+        >
+          <div className="flex flex-col gap-4 lg:flex-row">
+            {columns.map((column) => (
+              <DroppableColumn
+                key={column.id}
+                column={column}
+                tasks={filteredTasks.filter(
+                  (task) => task.status === column.id
+                )}
+                onEdit={handleEditTask}
+                onStatusChange={updateTaskStatus}
+                comments={comments}
+              />
+            ))}
+          </div>
+        </DndContext>
+      )}
+
+      {activeView === "Calendar" && (
+        <div className="rounded-2xl border border-[#EADCC9] bg-[#FFF9EF] p-5 shadow-sm">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="font-semibold text-[#494239]">Task calendar</h2>
+              <p className="mt-1 text-xs text-[#958675]">Tasks grouped by their due dates</p>
+            </div>
+            <CalendarDays className="text-[#648DAD]" />
+          </div>
+          {filteredTasks.filter((task) => task.dueDate).length === 0 ? (
+            <p className="rounded-xl bg-[#F8EBDD] p-5 text-sm text-[#958675]">No tasks have due dates yet.</p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {[...filteredTasks]
+                .filter((task) => task.dueDate)
+                .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+                .map((task) => (
+                  <button key={task.id} type="button" onClick={() => handleEditTask(task)} className="rounded-xl border border-[#EADCC9] bg-white p-4 text-left transition hover:-translate-y-0.5 hover:shadow-md">
+                    <p className="text-xs font-semibold text-[#648DAD]">{task.dueDate}</p>
+                    <p className="mt-2 font-semibold text-[#494239]">{task.title}</p>
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <span className="rounded-full bg-[#F1E3D0] px-2 py-1 text-[10px] text-[#81715F]">{columns.find((column) => column.id === task.status)?.title || task.status}</span>
+                      <span className="text-[10px] text-[#958675]">{task.assignee || "Unassigned"}</span>
+                    </div>
+                  </button>
+                ))}
+            </div>
+          )}
         </div>
-      </DndContext>
+      )}
+
+      {activeView === "Timeline" && (
+        <div className="rounded-2xl border border-[#EADCC9] bg-[#FFF9EF] p-5 shadow-sm">
+          <div className="mb-5">
+            <h2 className="font-semibold text-[#494239]">Project timeline</h2>
+            <p className="mt-1 text-xs text-[#958675]">A chronological view of tasks and deadlines</p>
+          </div>
+          {filteredTasks.length === 0 ? (
+            <p className="rounded-xl bg-[#F8EBDD] p-5 text-sm text-[#958675]">No tasks to display.</p>
+          ) : (
+            <div className="space-y-3">
+              {[...filteredTasks]
+                .sort((a, b) => (a.dueDate || "9999-12-31").localeCompare(b.dueDate || "9999-12-31"))
+                .map((task, index) => (
+                  <button key={task.id} type="button" onClick={() => handleEditTask(task)} className="flex w-full items-center gap-3 rounded-xl border border-[#EADCC9] bg-white p-3 text-left transition hover:shadow-md">
+                    <div className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl bg-[#E8F0EF] text-[#548D87]">
+                      <span className="text-[9px] font-semibold">{String(index + 1).padStart(2, "0")}</span>
+                      <span className="text-[8px]">TASK</span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-[#494239]">{task.title}</p>
+                      <p className="mt-1 text-xs text-[#958675]">{task.dueDate || "No due date"} · {task.assignee || "Unassigned"}</p>
+                    </div>
+                    <span className="rounded-full bg-[#F1E3D0] px-2 py-1 text-[10px] text-[#81715F]">{columns.find((column) => column.id === task.status)?.title || task.status}</span>
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* CREATE / EDIT TASK MODAL */}
 
