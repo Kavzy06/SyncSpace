@@ -422,6 +422,51 @@ function ProjectWorkspace() {
           serverComments = migratedComments;
         }
 
+        // Load activity history from PostgreSQL. If this workspace has no
+        // server activity yet, migrate the browser's previous activity once.
+        const activitiesResponse = await fetch(
+          `http://localhost:8080/api/activities?projectId=${encodeURIComponent(projectId)}`
+        );
+        if (!activitiesResponse.ok) {
+          throw new Error(`Could not load activity (${activitiesResponse.status})`);
+        }
+
+        let serverActivities = await activitiesResponse.json();
+
+        if (serverActivities.length === 0 && Array.isArray(savedActivity) && savedActivity.length) {
+          const validTaskIds = new Set(serverTasks.map((task) => Number(task.id)));
+          const migratedActivities = [];
+
+          for (const oldActivity of savedActivity) {
+            const oldTaskId = oldActivity.taskId == null ? null : Number(oldActivity.taskId);
+            if (oldTaskId != null && !validTaskIds.has(oldTaskId)) continue;
+            const description = oldActivity.message || oldActivity.description || "Workspace activity";
+
+            const response = await fetch("http://localhost:8080/api/activities", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                projectId,
+                taskId: oldTaskId,
+                action: oldActivity.action || "LEGACY_ACTIVITY",
+                description,
+                author: oldActivity.author || "Kavya",
+              }),
+            });
+            if (!response.ok) {
+              throw new Error(`Could not migrate activity (${response.status})`);
+            }
+            migratedActivities.push(await response.json());
+          }
+          serverActivities = migratedActivities;
+        }
+
+        const normalizedActivities = serverActivities.map((item) => ({
+          ...item,
+          taskId: item.taskId == null ? null : Number(item.taskId),
+          message: item.description || item.message || "Workspace activity",
+        }));
+
         const groupedComments = serverComments.reduce((groups, comment) => {
           const taskKey = Number(comment.taskId);
           if (!groups[taskKey]) groups[taskKey] = [];
@@ -436,7 +481,7 @@ function ProjectWorkspace() {
         if (cancelled) return;
         setTasks(serverTasks.map((task) => ({ ...task, id: Number(task.id) })));
         setComments(groupedComments);
-        setActivity(savedActivity);
+        setActivity(normalizedActivities);
         setLoadedProjectId(projectId);
       } catch (error) {
         console.error("Error loading workspace:", error);
@@ -498,9 +543,6 @@ function ProjectWorkspace() {
                 delete next[deletedId];
                 return next;
               });
-              setActivity((previous) =>
-                previous.filter((item) => item.taskId !== deletedId)
-              );
             }
           } catch (error) {
             console.error("Could not process live task update:", error);
@@ -588,8 +630,6 @@ function ProjectWorkspace() {
     };
   }, [projectId, loadedProjectId]);
 
-  // Tasks and comments are stored in PostgreSQL. Activity remains browser-local.
-
   // -------------------- REAL-TIME COMMENTS --------------------
 
   useEffect(() => {
@@ -635,6 +675,52 @@ function ProjectWorkspace() {
     return () => commentsClient.deactivate();
   }, [projectId, loadedProjectId]);
 
+  // -------------------- REAL-TIME ACTIVITY UPDATES --------------------
+
+  useEffect(() => {
+    if (!projectId || loadedProjectId !== projectId) return;
+
+    const activityClient = new Client({
+      webSocketFactory: () => new SockJS("http://localhost:8080/ws"),
+      reconnectDelay: 5000,
+      onConnect: () => {
+        activityClient.subscribe(
+          `/topic/workspaces/${projectId}/activities`,
+          (message) => {
+            try {
+              const item = JSON.parse(message.body);
+              if (item.projectId !== projectId) return;
+
+              const entry = {
+                ...item,
+                taskId: item.taskId == null ? null : Number(item.taskId),
+                message: item.description || item.message || "Workspace activity",
+              };
+
+              setActivity((previous) => {
+                if (previous.some((existing) => Number(existing.id) === Number(entry.id))) {
+                  return previous;
+                }
+                return [entry, ...previous];
+              });
+            } catch (error) {
+              console.error("Could not process live activity:", error);
+            }
+          }
+        );
+      },
+      onStompError: (frame) => {
+        console.error("SyncSpace activity WebSocket error:", frame.headers?.message || frame.body);
+      },
+      onWebSocketError: (error) => {
+        console.error("SyncSpace activity WebSocket connection error:", error);
+      },
+    });
+
+    activityClient.activate();
+    return () => activityClient.deactivate();
+  }, [projectId, loadedProjectId]);
+
   // -------------------- SAVE DATA SAFELY --------------------
 
   useEffect(() => {
@@ -646,27 +732,41 @@ function ProjectWorkspace() {
     );
   }, [comments, projectId, loadedProjectId]);
 
-  useEffect(() => {
-    if (loadedProjectId !== projectId) return;
-
-    localStorage.setItem(
-      `syncspace-activity-${projectId}`,
-      JSON.stringify(activity)
-    );
-  }, [activity, projectId, loadedProjectId]);
-
   // -------------------- ACTIVITY HISTORY --------------------
 
-  const addActivity = (taskId, message) => {
-    const entry = {
-      id: crypto.randomUUID(),
-      taskId,
-      message,
-      author: "Kavya",
-      createdAt: new Date().toISOString(),
-    };
+  const addActivity = async (taskId, message) => {
+    try {
+      const response = await fetch("http://localhost:8080/api/activities", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId,
+          taskId: taskId == null ? null : Number(taskId),
+          action: "WORKSPACE_ACTIVITY",
+          description: message,
+          author: "Kavya",
+        }),
+      });
 
-    setActivity((previous) => [entry, ...previous]);
+      if (!response.ok) {
+        throw new Error(`Activity could not be saved (${response.status})`);
+      }
+
+      const savedActivity = await response.json();
+      const entry = {
+        ...savedActivity,
+        taskId: savedActivity.taskId == null ? null : Number(savedActivity.taskId),
+        message: savedActivity.description || message,
+      };
+
+      setActivity((previous) => {
+        if (previous.some((item) => Number(item.id) === Number(entry.id))) return previous;
+        return [entry, ...previous];
+      });
+    } catch (error) {
+      console.error("Could not save activity:", error);
+      alert(`Activity could not be saved: ${error.message}`);
+    }
   };
 
   // -------------------- MODAL HANDLERS --------------------
@@ -819,10 +919,6 @@ function ProjectWorkspace() {
         delete next[deletedTaskId];
         return next;
       });
-
-      setActivity((previous) =>
-        previous.filter((item) => item.taskId !== deletedTaskId)
-      );
 
       closeModal();
     } catch (error) {
