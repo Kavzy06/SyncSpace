@@ -1,4 +1,7 @@
 C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\BackendApplication.java
+C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\comment\Comment.java
+C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\comment\CommentController.java
+C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\comment\CommentRepository.java
 C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\config\WebSocketConfig.java
 C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\presence\PresenceController.java
 C:\Users\HP\SyncSpace\backend\src\main\java\com\syncspace\backend\presence\PresenceEvent.java

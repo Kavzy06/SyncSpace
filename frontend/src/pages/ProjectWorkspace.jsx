@@ -382,9 +382,60 @@ function ProjectWorkspace() {
           serverTasks = await migrationPromise;
         }
 
+        // Load comments from PostgreSQL. If this project has no database
+        // comments yet, migrate the comments previously saved in this browser.
+        const commentsResponse = await fetch(
+          `http://localhost:8080/api/comments?projectId=${encodeURIComponent(projectId)}`
+        );
+        if (!commentsResponse.ok) {
+          throw new Error(`Could not load comments (${commentsResponse.status})`);
+        }
+
+        let serverComments = await commentsResponse.json();
+
+        if (serverComments.length === 0 && savedComments && typeof savedComments === "object") {
+          const validTaskIds = new Set(serverTasks.map((task) => Number(task.id)));
+          const migratedComments = [];
+
+          for (const [taskId, oldComments] of Object.entries(savedComments)) {
+            if (!validTaskIds.has(Number(taskId)) || !Array.isArray(oldComments)) continue;
+
+            for (const oldComment of oldComments) {
+              if (!oldComment?.text?.trim()) continue;
+
+              const response = await fetch("http://localhost:8080/api/comments", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  taskId: Number(taskId),
+                  text: oldComment.text,
+                }),
+              });
+
+              if (!response.ok) {
+                throw new Error(`Could not migrate an existing comment (${response.status})`);
+              }
+              migratedComments.push(await response.json());
+            }
+          }
+
+          serverComments = migratedComments;
+        }
+
+        const groupedComments = serverComments.reduce((groups, comment) => {
+          const taskKey = Number(comment.taskId);
+          if (!groups[taskKey]) groups[taskKey] = [];
+          groups[taskKey].push({
+            ...comment,
+            id: comment.id,
+            taskId: taskKey,
+          });
+          return groups;
+        }, {});
+
         if (cancelled) return;
         setTasks(serverTasks.map((task) => ({ ...task, id: Number(task.id) })));
-        setComments(savedComments);
+        setComments(groupedComments);
         setActivity(savedActivity);
         setLoadedProjectId(projectId);
       } catch (error) {
@@ -537,8 +588,52 @@ function ProjectWorkspace() {
     };
   }, [projectId, loadedProjectId]);
 
-  // Tasks are stored in PostgreSQL. Comments and activity are currently
-  // browser-local until their backend endpoints are implemented.
+  // Tasks and comments are stored in PostgreSQL. Activity remains browser-local.
+
+  // -------------------- REAL-TIME COMMENTS --------------------
+
+  useEffect(() => {
+    if (!projectId || loadedProjectId !== projectId) return;
+
+    const commentsClient = new Client({
+      webSocketFactory: () => new SockJS("http://localhost:8080/ws"),
+      reconnectDelay: 5000,
+      onConnect: () => {
+        commentsClient.subscribe(
+          `/topic/workspaces/${projectId}/comments`,
+          (message) => {
+            try {
+              const comment = JSON.parse(message.body);
+              if (comment.projectId !== projectId) return;
+
+              setComments((previous) => {
+                const taskKey = Number(comment.taskId);
+                const existing = previous[taskKey] || [];
+                if (existing.some((item) => Number(item.id) === Number(comment.id))) {
+                  return previous;
+                }
+                return {
+                  ...previous,
+                  [taskKey]: [...existing, { ...comment, taskId: taskKey }],
+                };
+              });
+            } catch (error) {
+              console.error("Could not process live comment:", error);
+            }
+          }
+        );
+      },
+      onStompError: (frame) => {
+        console.error("SyncSpace comments WebSocket error:", frame.headers?.message || frame.body);
+      },
+      onWebSocketError: (error) => {
+        console.error("SyncSpace comments WebSocket connection error:", error);
+      },
+    });
+
+    commentsClient.activate();
+    return () => commentsClient.deactivate();
+  }, [projectId, loadedProjectId]);
 
   // -------------------- SAVE DATA SAFELY --------------------
 
@@ -799,32 +894,47 @@ function ProjectWorkspace() {
 
   // -------------------- COMMENTS --------------------
 
-  const addComment = (e) => {
+  const addComment = async (e) => {
     e.preventDefault();
 
-    if (!commentText.trim() || !editingTask) return;
+    const text = commentText.trim();
+    if (!text || !editingTask) return;
 
-    const comment = {
-      id: crypto.randomUUID(),
-      text: commentText.trim(),
-      author: "Kavya",
-      createdAt: new Date().toISOString(),
-    };
+    try {
+      const response = await fetch("http://localhost:8080/api/comments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          taskId: Number(editingTask.id),
+          text,
+        }),
+      });
 
-    setComments((previous) => ({
-      ...previous,
-      [editingTask.id]: [
-        ...(previous[editingTask.id] || []),
-        comment,
-      ],
-    }));
+      if (!response.ok) {
+        throw new Error(`Comment could not be saved (${response.status})`);
+      }
 
-    addActivity(
-      editingTask.id,
-      `commented on "${editingTask.title}"`
-    );
+      const comment = await response.json();
+      setComments((previous) => {
+        const existing = previous[editingTask.id] || [];
+        if (existing.some((item) => Number(item.id) === Number(comment.id))) {
+          return previous;
+        }
+        return {
+          ...previous,
+          [editingTask.id]: [...existing, comment],
+        };
+      });
 
-    setCommentText("");
+      addActivity(
+        editingTask.id,
+        `commented on "${editingTask.title}"`
+      );
+      setCommentText("");
+    } catch (error) {
+      console.error("Could not save comment:", error);
+      alert(`Could not save comment: ${error.message}`);
+    }
   };
 
   // -------------------- DERIVED DATA --------------------
