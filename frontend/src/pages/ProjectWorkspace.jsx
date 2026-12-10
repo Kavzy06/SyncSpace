@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Client } from "@stomp/stompjs";
 import SockJS from "sockjs-client";
 import { useParams, useNavigate } from "react-router-dom";
+import { useAuth } from "../auth/AuthContext";
 
 import {
   DndContext,
@@ -37,6 +38,7 @@ import {
   Trash2,
   Loader2,
   Users,
+  UserPlus,
 } from "lucide-react";
 
 // -------------------- CONSTANTS --------------------
@@ -54,50 +56,11 @@ const columns = [
   { id: "done", title: "Done", color: "bg-[#B9DAD2]" },
 ];
 
-const initialTasks = [
-  {
-    id: "task-1",
-    title: "Set up project structure",
-    description: "Create the initial application architecture.",
-    status: "done",
-    priority: "High",
-    assignee: "K",
-    dueDate: "2026-12-10",
-  },
-  {
-    id: "task-2",
-    title: "Design dashboard UI",
-    description: "Create the main dashboard layout and components.",
-    status: "progress",
-    priority: "High",
-    assignee: "A",
-    dueDate: "2026-12-12",
-  },
-  {
-    id: "task-3",
-    title: "Create database schema",
-    description: "Plan tables and relationships for the project.",
-    status: "todo",
-    priority: "Medium",
-    assignee: "K",
-    dueDate: "2026-12-15",
-  },
-  {
-    id: "task-4",
-    title: "Implement authentication",
-    description: "Build login and registration functionality.",
-    status: "todo",
-    priority: "Low",
-    assignee: "M",
-    dueDate: "2026-12-18",
-  },
-];
-
 const emptyTask = {
   title: "",
   description: "",
   priority: "Medium",
-  assignee: "K",
+  assignee: "",
   status: "todo",
   dueDate: "",
 };
@@ -108,11 +71,19 @@ const priorityStyles = {
   Low: "bg-[#D8E8DF] text-[#527B65]",
 };
 
-const memberNames = {
+// Legacy assignments are retained for tasks created before member IDs were used.
+const legacyAssigneeNames = {
   K: "Kavya",
   A: "Alex",
   M: "Maya",
   S: "Sam",
+};
+
+const getAssigneeName = (assignee, members = []) => {
+  if (assignee == null || assignee === "") return "Unassigned";
+  const member = members.find((item) => String(item.id) === String(assignee));
+  if (member) return member.name || member.email || "Workspace member";
+  return legacyAssigneeNames[String(assignee)] || String(assignee);
 };
 
 // -------------------- TASK CARD --------------------
@@ -122,6 +93,7 @@ function DraggableTaskCard({
   onEdit,
   onStatusChange,
   commentCount,
+  workspaceMembers,
 }) {
   const {
     attributes,
@@ -186,11 +158,11 @@ function DraggableTaskCard({
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#D9B6D9] text-xs font-bold text-[#654E68]">
-            {task.assignee}
+            {getAssigneeName(task.assignee, workspaceMembers).slice(0, 1).toUpperCase()}
           </div>
 
           <span className="text-xs text-[#81715F]">
-            {memberNames[task.assignee] || task.assignee}
+            {getAssigneeName(task.assignee, workspaceMembers)}
           </span>
         </div>
 
@@ -233,6 +205,7 @@ function DroppableColumn({
   onEdit,
   onStatusChange,
   comments,
+  workspaceMembers,
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: column.id,
@@ -273,6 +246,7 @@ function DroppableColumn({
               onEdit={onEdit}
               onStatusChange={onStatusChange}
               commentCount={comments[task.id]?.length || 0}
+              workspaceMembers={workspaceMembers}
             />
           ))}
 
@@ -292,6 +266,7 @@ function DroppableColumn({
 function ProjectWorkspace() {
   const { projectId } = useParams();
   const navigate = useNavigate();
+  const { authFetch, token, user } = useAuth();
 
   const [project, setProject] = useState(null);
   const [tasks, setTasks] = useState([]);
@@ -299,6 +274,9 @@ function ProjectWorkspace() {
   const [loadedProjectId, setLoadedProjectId] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [dueDateFilter, setDueDateFilter] = useState("all");
   const [activeView, setActiveView] = useState("Board");
   const [showModal, setShowModal] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
@@ -312,6 +290,12 @@ function ProjectWorkspace() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [onlineMembers, setOnlineMembers] = useState([]);
   const [presenceConnected, setPresenceConnected] = useState(false);
+  const [showMembersPanel, setShowMembersPanel] = useState(false);
+  const [workspaceMembers, setWorkspaceMembers] = useState([]);
+  const [memberEmail, setMemberEmail] = useState("");
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [memberSaving, setMemberSaving] = useState(false);
+  const [membersError, setMembersError] = useState("");
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -327,18 +311,27 @@ function ProjectWorkspace() {
     let cancelled = false;
     setLoadedProjectId(null);
 
+    // Wait until AuthContext has restored the signed-in account.
+    // Dashboard stores each account's projects under this same key.
+    if (!user?.userId) {
+      setProject(null);
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const loadWorkspace = async () => {
       try {
         const savedProjects = JSON.parse(
-          localStorage.getItem("syncspace-projects") || "[]"
+          localStorage.getItem(`syncspace-projects-${user.userId}`) || "[]"
         );
         const selectedProject = savedProjects.find(
-          (item) => item.id === projectId
+          (item) => String(item.id) === String(projectId)
         );
         if (!cancelled) setProject(selectedProject || null);
 
         const [taskResponse, savedComments, savedActivity] = await Promise.all([
-          fetch(`${API_BASE}?projectId=${encodeURIComponent(projectId)}`),
+          authFetch(`${API_BASE}?projectId=${encodeURIComponent(projectId)}`),
           Promise.resolve(JSON.parse(localStorage.getItem(`syncspace-comments-${projectId}`) || "{}")),
           Promise.resolve(JSON.parse(localStorage.getItem(`syncspace-activity-${projectId}`) || "[]")),
         ]);
@@ -352,15 +345,15 @@ function ProjectWorkspace() {
           let migrationPromise = taskMigrationPromises.get(projectId);
 
           if (!migrationPromise) {
+            // Only import tasks this browser saved before the database was used.
+            // Never invent sample tasks: a workspace with zero tasks stays empty.
             const oldTasks = JSON.parse(
               localStorage.getItem(`syncspace-tasks-${projectId}`) || "null"
             );
-            const tasksToImport = Array.isArray(oldTasks) && oldTasks.length
-              ? oldTasks
-              : initialTasks;
+            const tasksToImport = Array.isArray(oldTasks) ? oldTasks : [];
 
             migrationPromise = Promise.all(tasksToImport.map(async (task) => {
-              const response = await fetch(API_BASE, {
+              const response = await authFetch(API_BASE, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -368,7 +361,7 @@ function ProjectWorkspace() {
                   description: task.description || "",
                   status: task.status || "todo",
                   priority: task.priority || "Medium",
-                  assignee: task.assignee || "K",
+                  assignee: task.assignee || "",
                   dueDate: task.dueDate || null,
                   projectId,
                 }),
@@ -385,7 +378,7 @@ function ProjectWorkspace() {
 
         // Load comments from PostgreSQL. If this project has no database
         // comments yet, migrate the comments previously saved in this browser.
-        const commentsResponse = await fetch(
+        const commentsResponse = await authFetch(
           `http://localhost:8080/api/comments?projectId=${encodeURIComponent(projectId)}`
         );
         if (!commentsResponse.ok) {
@@ -404,7 +397,7 @@ function ProjectWorkspace() {
             for (const oldComment of oldComments) {
               if (!oldComment?.text?.trim()) continue;
 
-              const response = await fetch("http://localhost:8080/api/comments", {
+              const response = await authFetch("http://localhost:8080/api/comments", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -425,7 +418,7 @@ function ProjectWorkspace() {
 
         // Load activity history from PostgreSQL. If this workspace has no
         // server activity yet, migrate the browser's previous activity once.
-        const activitiesResponse = await fetch(
+        const activitiesResponse = await authFetch(
           `http://localhost:8080/api/activities?projectId=${encodeURIComponent(projectId)}`
         );
         if (!activitiesResponse.ok) {
@@ -443,7 +436,7 @@ function ProjectWorkspace() {
             if (oldTaskId != null && !validTaskIds.has(oldTaskId)) continue;
             const description = oldActivity.message || oldActivity.description || "Workspace activity";
 
-            const response = await fetch("http://localhost:8080/api/activities", {
+            const response = await authFetch("http://localhost:8080/api/activities", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -498,15 +491,103 @@ function ProjectWorkspace() {
 
     loadWorkspace();
     return () => { cancelled = true; };
-  }, [projectId]);
+  }, [projectId, authFetch, user?.userId]);
+
+  // -------------------- WORKSPACE MEMBERS --------------------
+
+  const loadWorkspaceMembers = async () => {
+    if (!projectId) return;
+    setMembersLoading(true);
+    setMembersError("");
+    try {
+      const response = await authFetch(`http://localhost:8080/api/workspaces/${encodeURIComponent(projectId)}/members`);
+      if (!response.ok) {
+        const message = await response.text();
+        throw new Error(message || `Could not load members (${response.status})`);
+      }
+      const data = await response.json();
+      setWorkspaceMembers(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.error("Could not load workspace members:", error);
+      setMembersError(error.message);
+    } finally {
+      setMembersLoading(false);
+    }
+  };
+
+  const openMembersPanel = () => {
+    setShowMembersPanel(true);
+    loadWorkspaceMembers();
+  };
+
+  const addWorkspaceMember = async (event) => {
+    event.preventDefault();
+    const email = memberEmail.trim().toLowerCase();
+    if (!email || memberSaving) return;
+    setMemberSaving(true);
+    setMembersError("");
+    try {
+      const response = await authFetch(`http://localhost:8080/api/workspaces/${encodeURIComponent(projectId)}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      if (!response.ok) {
+        const message = await response.text();
+        throw new Error(message || `Could not add member (${response.status})`);
+      }
+      setMemberEmail("");
+      await loadWorkspaceMembers();
+    } catch (error) {
+      console.error("Could not add workspace member:", error);
+      setMembersError(error.message);
+    } finally {
+      setMemberSaving(false);
+    }
+  };
+
+  const removeWorkspaceMember = async (member) => {
+    if (!member?.id || member.role === "OWNER") return;
+    if (!window.confirm(`Remove ${member.name || member.email} from this workspace?`)) return;
+    setMembersError("");
+    try {
+      const response = await authFetch(`http://localhost:8080/api/workspaces/${encodeURIComponent(projectId)}/members/${member.id}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const message = await response.text();
+        throw new Error(message || `Could not remove member (${response.status})`);
+      }
+      await loadWorkspaceMembers();
+    } catch (error) {
+      console.error("Could not remove workspace member:", error);
+      setMembersError(error.message);
+    }
+  };
+
+  const isWorkspaceOwner = workspaceMembers.some(
+    (member) => member.role === "OWNER" && String(member.email).toLowerCase() === String(user?.email).toLowerCase()
+  );
+
+  // Load the actual workspace roster for task assignment as well as the members panel.
+  useEffect(() => {
+    if (loadedProjectId === projectId && projectId) {
+      loadWorkspaceMembers();
+    }
+    // loadWorkspaceMembers is intentionally invoked when the workspace changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadedProjectId, projectId]);
 
   // -------------------- REAL-TIME TASK UPDATES --------------------
 
   useEffect(() => {
-    if (!projectId || loadedProjectId !== projectId) return;
+    if (!token || !projectId || loadedProjectId !== projectId) return;
 
     const client = new Client({
       webSocketFactory: () => new SockJS("http://localhost:8080/ws"),
+      connectHeaders: {
+        Authorization: `Bearer ${token}`,
+      },
       reconnectDelay: 5000,
       onConnect: () => {
         client.subscribe(`/topic/workspaces/${projectId}`, (message) => {
@@ -563,18 +644,21 @@ function ProjectWorkspace() {
     return () => {
       client.deactivate();
     };
-  }, [projectId, loadedProjectId]);
+  }, [projectId, loadedProjectId, token]);
 
   // -------------------- REAL-TIME TEAM PRESENCE --------------------
   // Presence uses its own STOMP connection. Do not merge this with the task
   // connection above: task synchronization remains isolated and unchanged.
   useEffect(() => {
-    if (!projectId || loadedProjectId !== projectId) return;
+    if (!token || !projectId || loadedProjectId !== projectId) return;
 
     let disposed = false;
 
     const presenceClient = new Client({
       webSocketFactory: () => new SockJS("http://localhost:8080/ws"),
+      connectHeaders: {
+        Authorization: `Bearer ${token}`,
+      },
       reconnectDelay: 5000,
       onConnect: () => {
         if (disposed) return;
@@ -600,7 +684,7 @@ function ProjectWorkspace() {
           destination: "/app/presence.join",
           body: JSON.stringify({
             projectId,
-            displayName: "Kavya",
+            displayName: user?.name || user?.email || "Member",
           }),
         });
 
@@ -629,15 +713,18 @@ function ProjectWorkspace() {
       setOnlineMembers([]);
       presenceClient.deactivate();
     };
-  }, [projectId, loadedProjectId]);
+  }, [projectId, loadedProjectId, token]);
 
   // -------------------- REAL-TIME COMMENTS --------------------
 
   useEffect(() => {
-    if (!projectId || loadedProjectId !== projectId) return;
+    if (!token || !projectId || loadedProjectId !== projectId) return;
 
     const commentsClient = new Client({
       webSocketFactory: () => new SockJS("http://localhost:8080/ws"),
+      connectHeaders: {
+        Authorization: `Bearer ${token}`,
+      },
       reconnectDelay: 5000,
       onConnect: () => {
         commentsClient.subscribe(
@@ -674,15 +761,18 @@ function ProjectWorkspace() {
 
     commentsClient.activate();
     return () => commentsClient.deactivate();
-  }, [projectId, loadedProjectId]);
+  }, [projectId, loadedProjectId, token]);
 
   // -------------------- REAL-TIME ACTIVITY UPDATES --------------------
 
   useEffect(() => {
-    if (!projectId || loadedProjectId !== projectId) return;
+    if (!token || !projectId || loadedProjectId !== projectId) return;
 
     const activityClient = new Client({
       webSocketFactory: () => new SockJS("http://localhost:8080/ws"),
+      connectHeaders: {
+        Authorization: `Bearer ${token}`,
+      },
       reconnectDelay: 5000,
       onConnect: () => {
         activityClient.subscribe(
@@ -720,7 +810,7 @@ function ProjectWorkspace() {
 
     activityClient.activate();
     return () => activityClient.deactivate();
-  }, [projectId, loadedProjectId]);
+  }, [projectId, loadedProjectId, token]);
 
   // -------------------- SAVE DATA SAFELY --------------------
 
@@ -737,7 +827,7 @@ function ProjectWorkspace() {
 
   const addActivity = async (taskId, message) => {
     try {
-      const response = await fetch("http://localhost:8080/api/activities", {
+      const response = await authFetch("http://localhost:8080/api/activities", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -745,7 +835,7 @@ function ProjectWorkspace() {
           taskId: taskId == null ? null : Number(taskId),
           action: "WORKSPACE_ACTIVITY",
           description: message,
-          author: "Kavya",
+          author: user?.name || "Member",
         }),
       });
 
@@ -823,7 +913,7 @@ function ProjectWorkspace() {
 
     try {
       if (editingTask) {
-        const response = await fetch(`${API_BASE}/${editingTask.id}`, {
+        const response = await authFetch(`${API_BASE}/${editingTask.id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -851,7 +941,7 @@ function ProjectWorkspace() {
           addActivity(editingTask.id, `updated "${payload.title}": ${changes.join(", ")}`);
         }
       } else {
-        const response = await fetch(API_BASE, {
+        const response = await authFetch(API_BASE, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -901,7 +991,7 @@ function ProjectWorkspace() {
     setIsDeleting(true);
 
     try {
-      const response = await fetch(`${API_BASE}/${editingTask.id}`, {
+      const response = await authFetch(`${API_BASE}/${editingTask.id}`, {
         method: "DELETE",
       });
 
@@ -943,7 +1033,7 @@ function ProjectWorkspace() {
     ));
 
     try {
-      const response = await fetch(`${API_BASE}/${taskId}`, {
+      const response = await authFetch(`${API_BASE}/${taskId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updatedTask),
@@ -998,7 +1088,7 @@ function ProjectWorkspace() {
     if (!text || !editingTask) return;
 
     try {
-      const response = await fetch("http://localhost:8080/api/comments", {
+      const response = await authFetch("http://localhost:8080/api/comments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1036,9 +1126,31 @@ function ProjectWorkspace() {
 
   // -------------------- DERIVED DATA --------------------
 
-  const filteredTasks = tasks.filter((task) =>
-    task.title.toLowerCase().includes(searchQuery.toLowerCase())
+  const today = new Date();
+  const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const nextWeek = new Date(today);
+  nextWeek.setDate(nextWeek.getDate() + 7);
+  const nextWeekString = `${nextWeek.getFullYear()}-${String(nextWeek.getMonth() + 1).padStart(2, "0")}-${String(nextWeek.getDate()).padStart(2, "0")}`;
+
+  const filteredTasks = tasks.filter((task) => {
+    const matchesSearch = task.title.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesPriority = priorityFilter === "all" || task.priority === priorityFilter;
+    const matchesStatus = statusFilter === "all" || task.status === statusFilter;
+    const matchesDueDate =
+      dueDateFilter === "all" ||
+      (dueDateFilter === "overdue" && task.dueDate && task.dueDate < todayString && task.status !== "done") ||
+      (dueDateFilter === "today" && task.dueDate === todayString) ||
+      (dueDateFilter === "next7" && task.dueDate >= todayString && task.dueDate <= nextWeekString) ||
+      (dueDateFilter === "none" && !task.dueDate);
+    return matchesSearch && matchesPriority && matchesStatus && matchesDueDate;
+  });
+
+  // Task.assignee stores the workspace member's database user ID.
+  // Keep this view scoped to the signed-in user without changing task data.
+  const myTasks = filteredTasks.filter(
+    (task) => String(task.assignee ?? "") === String(user?.userId ?? "")
   );
+  const visibleBoardTasks = activeView === "My Tasks" ? myTasks : filteredTasks;
 
   const totalTasks = tasks.length;
 
@@ -1147,13 +1259,23 @@ function ProjectWorkspace() {
             </div>
           </div>
 
-          <button
-            onClick={() => openCreateModal()}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#648DAD] px-4 py-3 text-sm font-semibold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#527B9B] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#648DAD] focus-visible:ring-offset-2 sm:w-auto"
-          >
-            <Plus size={17} />
-            Add Task
-          </button>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <button
+              type="button"
+              onClick={openMembersPanel}
+              className="flex items-center justify-center gap-2 rounded-xl border border-[#D8C5AB] bg-[#FFF9EF] px-4 py-3 text-sm font-semibold text-[#6F6253] transition hover:bg-[#F1E5D5]"
+            >
+              <Users size={16} />
+              Manage members
+            </button>
+            <button
+              onClick={() => openCreateModal()}
+              className="flex items-center justify-center gap-2 rounded-xl bg-[#648DAD] px-4 py-3 text-sm font-semibold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#527B9B] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#648DAD] focus-visible:ring-offset-2"
+            >
+              <Plus size={17} />
+              Add Task
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1185,7 +1307,7 @@ function ProjectWorkspace() {
 
       <div className="mb-6 flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
         <div className="flex gap-2">
-          {["Board", "Calendar", "Timeline"].map((tab) => (
+          {["Board", "My Tasks", "Calendar", "Timeline"].map((tab) => (
             <button
               key={tab}
               type="button"
@@ -1201,22 +1323,61 @@ function ProjectWorkspace() {
           ))}
         </div>
 
-        <div className="flex w-full items-center gap-2 rounded-xl border border-[#E8D8C4] bg-[#FFF9EF] px-3 py-2 sm:w-auto">
-          <Search size={15} className="text-[#A18C74]" />
-
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search tasks..."
-            className="min-w-0 flex-1 bg-transparent text-xs outline-none sm:w-40 sm:flex-none"
-          />
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:justify-end">
+          <div className="flex items-center gap-2 rounded-xl border border-[#E8D8C4] bg-[#FFF9EF] px-3 py-2">
+            <Search size={15} className="shrink-0 text-[#A18C74]" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search tasks..."
+              className="min-w-0 flex-1 bg-transparent text-xs outline-none sm:w-32 sm:flex-none"
+            />
+          </div>
+          <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="rounded-xl border border-[#E8D8C4] bg-[#FFF9EF] px-3 py-2 text-xs text-[#81715F] outline-none focus:border-[#648DAD]">
+            <option value="all">All priorities</option>
+            <option value="High">High priority</option>
+            <option value="Medium">Medium priority</option>
+            <option value="Low">Low priority</option>
+          </select>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-[#E8D8C4] bg-[#FFF9EF] px-3 py-2 text-xs text-[#81715F] outline-none focus:border-[#648DAD]">
+            <option value="all">All statuses</option>
+            <option value="todo">To Do</option>
+            <option value="progress">In Progress</option>
+            <option value="done">Done</option>
+          </select>
+          <select value={dueDateFilter} onChange={(e) => setDueDateFilter(e.target.value)} className="rounded-xl border border-[#E8D8C4] bg-[#FFF9EF] px-3 py-2 text-xs text-[#81715F] outline-none focus:border-[#648DAD]">
+            <option value="all">Any due date</option>
+            <option value="overdue">Overdue</option>
+            <option value="today">Due today</option>
+            <option value="next7">Next 7 days</option>
+            <option value="none">No due date</option>
+          </select>
+          {(searchQuery || priorityFilter !== "all" || statusFilter !== "all" || dueDateFilter !== "all") && (
+            <button type="button" onClick={() => { setSearchQuery(""); setPriorityFilter("all"); setStatusFilter("all"); setDueDateFilter("all"); }} className="rounded-xl px-3 py-2 text-xs font-semibold text-[#648DAD] hover:bg-[#F1E3D0]">
+              Clear filters
+            </button>
+          )}
         </div>
       </div>
 
       {/* KANBAN BOARD */}
 
-      {activeView === "Board" && (
-        <DndContext
+      {(activeView === "Board" || activeView === "My Tasks") && (
+        <>
+          {activeView === "My Tasks" && (
+            <div className="mb-4 rounded-2xl border border-[#EADCC9] bg-[#FFF9EF] p-4">
+              <p className="text-sm font-semibold text-[#494239]">Tasks assigned to you</p>
+              <p className="mt-1 text-xs text-[#958675]">
+                Showing {myTasks.length} {myTasks.length === 1 ? "task" : "tasks"} assigned to {user?.name || "you"} in this workspace.
+              </p>
+              {myTasks.length === 0 && (
+                <p className="mt-3 rounded-xl bg-[#F8EBDD] p-3 text-xs text-[#958675]">
+                  No tasks assigned to you yet. Ask a workspace owner to assign one to you.
+                </p>
+              )}
+            </div>
+          )}
+          <DndContext
           sensors={sensors}
           collisionDetection={closestCorners}
           onDragEnd={handleDragEnd}
@@ -1226,16 +1387,18 @@ function ProjectWorkspace() {
               <DroppableColumn
                 key={column.id}
                 column={column}
-                tasks={filteredTasks.filter(
+                tasks={visibleBoardTasks.filter(
                   (task) => task.status === column.id
                 )}
                 onEdit={handleEditTask}
                 onStatusChange={updateTaskStatus}
                 comments={comments}
+                workspaceMembers={workspaceMembers}
               />
             ))}
           </div>
-        </DndContext>
+          </DndContext>
+        </>
       )}
 
       {activeView === "Calendar" && (
@@ -1260,7 +1423,7 @@ function ProjectWorkspace() {
                     <p className="mt-2 font-semibold text-[#494239]">{task.title}</p>
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <span className="rounded-full bg-[#F1E3D0] px-2 py-1 text-[10px] text-[#81715F]">{columns.find((column) => column.id === task.status)?.title || task.status}</span>
-                      <span className="text-[10px] text-[#958675]">{task.assignee || "Unassigned"}</span>
+                      <span className="text-[10px] text-[#958675]">{getAssigneeName(task.assignee, workspaceMembers)}</span>
                     </div>
                   </button>
                 ))}
@@ -1289,13 +1452,93 @@ function ProjectWorkspace() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold text-[#494239]">{task.title}</p>
-                      <p className="mt-1 text-xs text-[#958675]">{task.dueDate || "No due date"} · {task.assignee || "Unassigned"}</p>
+                      <p className="mt-1 text-xs text-[#958675]">{task.dueDate || "No due date"} · {getAssigneeName(task.assignee, workspaceMembers)}</p>
                     </div>
                     <span className="rounded-full bg-[#F1E3D0] px-2 py-1 text-[10px] text-[#81715F]">{columns.find((column) => column.id === task.status)?.title || task.status}</span>
                   </button>
                 ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* WORKSPACE MEMBERS PANEL */}
+      {showMembersPanel && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-[#42372B]/40 p-4 backdrop-blur-sm"
+          onClick={() => setShowMembersPanel(false)}
+        >
+          <section
+            className="my-4 w-full max-w-lg rounded-3xl border border-[#EADCC9] bg-[#FFF9EF] p-5 shadow-2xl sm:p-6"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-5 flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-widest text-[#A18C74]">Workspace team</p>
+                <h2 className="mt-2 text-xl font-bold text-[#35332E]">Manage members</h2>
+                <p className="mt-1 text-xs text-[#958675]">Invite registered SyncSpace users by email.</p>
+              </div>
+              <button type="button" onClick={() => setShowMembersPanel(false)} className="rounded-lg p-2 text-[#958675] hover:bg-[#F1E5D5]" aria-label="Close members panel">
+                <X size={18} />
+              </button>
+            </div>
+
+            {membersError && (
+              <div className="mb-4 rounded-xl border border-[#E9B8B2] bg-[#FBE8E5] px-3 py-2 text-xs text-[#A64F4A]">{membersError}</div>
+            )}
+
+            {membersLoading ? (
+              <div className="flex items-center gap-2 py-6 text-sm text-[#81715F]"><Loader2 size={16} className="animate-spin" /> Loading members…</div>
+            ) : (
+              <div className="mb-5 space-y-2">
+                {workspaceMembers.length === 0 ? (
+                  <p className="rounded-xl bg-[#F5EADB] p-4 text-sm text-[#958675]">No member details were returned.</p>
+                ) : workspaceMembers.map((member) => (
+                  <div key={member.id || member.email} className="flex items-center justify-between gap-3 rounded-xl border border-[#EADCC9] bg-white p-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#D9E8E0] text-sm font-bold text-[#527B65]">{(member.name || member.email || "?").slice(0, 1).toUpperCase()}</div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-[#494239]">{member.name || "SyncSpace user"}</p>
+                        <p className="truncate text-xs text-[#958675]">{member.email}</p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="rounded-full bg-[#E8F0EF] px-2.5 py-1 text-[10px] font-semibold text-[#548D87]">{member.role || "MEMBER"}</span>
+                      {isWorkspaceOwner && member.role !== "OWNER" && (
+                        <button type="button" onClick={() => removeWorkspaceMember(member)} className="rounded-lg p-2 text-[#A64F4A] hover:bg-[#FBE8E5]" title="Remove member" aria-label={`Remove ${member.name || member.email}`}>
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {isWorkspaceOwner ? (
+              <form onSubmit={addWorkspaceMember} className="border-t border-[#EADCC9] pt-4">
+                <label className="mb-2 block text-xs font-semibold text-[#51483D]" htmlFor="workspace-member-email">Add a member</label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="workspace-member-email"
+                    type="email"
+                    required
+                    value={memberEmail}
+                    onChange={(event) => setMemberEmail(event.target.value)}
+                    placeholder="teammate@example.com"
+                    className="min-w-0 flex-1 rounded-xl border border-[#E6D5BF] bg-white px-3 py-3 text-sm outline-none focus:border-[#648DAD]"
+                  />
+                  <button type="submit" disabled={memberSaving || !memberEmail.trim()} className="flex items-center justify-center gap-2 rounded-xl bg-[#648DAD] px-4 py-3 text-sm font-semibold text-white hover:bg-[#527B9B] disabled:cursor-not-allowed disabled:opacity-50">
+                    {memberSaving && <Loader2 size={15} className="animate-spin" />}
+                    <UserPlus size={15} />
+                    {memberSaving ? "Adding…" : "Add member"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p className="border-t border-[#EADCC9] pt-4 text-xs text-[#958675]">Only the workspace owner can add or remove members.</p>
+            )}
+          </section>
         </div>
       )}
 
@@ -1393,7 +1636,7 @@ function ProjectWorkspace() {
                   </label>
 
                   <select
-                    value={newTask.assignee}
+                    value={newTask.assignee ?? ""}
                     onChange={(e) =>
                       setNewTask({
                         ...newTask,
@@ -1402,11 +1645,26 @@ function ProjectWorkspace() {
                     }
                     className="w-full rounded-xl border border-[#E6D5BF] bg-white px-3 py-3 text-sm outline-none"
                   >
-                    <option value="K">Kavya</option>
-                    <option value="A">Alex</option>
-                    <option value="M">Maya</option>
-                    <option value="S">Sam</option>
+                    <option value="">Unassigned</option>
+                    {newTask.assignee &&
+                      !workspaceMembers.some((member) => String(member.id) === String(newTask.assignee)) &&
+                      legacyAssigneeNames[String(newTask.assignee)] && (
+                        <option value={newTask.assignee}>
+                          {legacyAssigneeNames[String(newTask.assignee)]} (existing assignment)
+                        </option>
+                      )}
+                    {workspaceMembers.map((member) => (
+                      <option key={member.id} value={String(member.id)}>
+                        {member.name || member.email}
+                        {member.role === "OWNER" ? " (Owner)" : ""}
+                      </option>
+                    ))}
                   </select>
+                  {workspaceMembers.length === 0 && (
+                    <p className="mt-1 text-[10px] text-[#A18C74]">
+                      {membersLoading ? "Loading workspace members…" : "No workspace members found. Refresh the page or open Manage members."}
+                    </p>
+                  )}
                 </div>
               </div>
 

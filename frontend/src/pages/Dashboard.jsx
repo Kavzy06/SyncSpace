@@ -1,5 +1,6 @@
 
 import { useState, useEffect } from "react";
+import { useAuth } from "../auth/AuthContext";
 
 import {
   FolderKanban,
@@ -11,6 +12,8 @@ import {
   CheckCircle2,
   CircleHelp,
   MoreHorizontal,
+  ExternalLink,
+  Copy,
 } from "lucide-react";
 
 import { useNavigate } from "react-router-dom";
@@ -97,6 +100,30 @@ const defaultProjects = [
 ];
 
 function ProjectCard({ project, onClick }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+
+  // Close the options menu when the user clicks anywhere else.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeOnOutsideClick = () => setMenuOpen(false);
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    return () => document.removeEventListener("mousedown", closeOnOutsideClick);
+  }, [menuOpen]);
+
+  const copyWorkspaceId = async () => {
+    try {
+      await navigator.clipboard.writeText(String(project.id));
+      setCopyStatus("Copied");
+    } catch (error) {
+      console.error("Clipboard copy failed:", error);
+      setCopyStatus("Copy failed");
+    }
+    setTimeout(() => setCopyStatus(""), 1500);
+  };
+
+  // Keep the menu open after copying so the confirmation is visible.
+
   return (
     <article
       onClick={onClick}
@@ -119,12 +146,47 @@ function ProjectCard({ project, onClick }) {
           </h3>
         </div>
 
-        <button
-          onClick={(e) => e.stopPropagation()}
-          className="rounded-lg p-1 text-[#A99A87] hover:bg-[#F4E8D8]"
-        >
-          <MoreHorizontal size={18} />
-        </button>
+        <div className="relative" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-label="Project options"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            className="rounded-lg p-1 text-[#A99A87] hover:bg-[#F4E8D8]"
+          >
+            <MoreHorizontal size={18} />
+          </button>
+
+          {menuOpen && (
+            <div
+              role="menu"
+              className="absolute right-0 top-8 z-20 w-48 overflow-hidden rounded-xl border border-[#EADCC9] bg-[#FFF9EF] py-1 shadow-lg"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onClick();
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-[#51483D] hover:bg-[#F4E8D8]"
+              >
+                <ExternalLink size={13} />
+                Open workspace
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={copyWorkspaceId}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-[#51483D] hover:bg-[#F4E8D8]"
+              >
+                <Copy size={13} />
+                {copyStatus || "Copy workspace ID"}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <p className="mt-2 min-h-[38px] text-xs leading-relaxed text-[#928473]">
@@ -243,25 +305,34 @@ function OverviewPanel() {
 
 function Dashboard() {
   const navigate = useNavigate();
-
+  const { authFetch, user } = useAuth();
+const projectsStorageKey = `syncspace-projects-${user?.userId}`;
   const [activeFilter, setActiveFilter] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
 
   const [projectList, setProjectList] = useState(() => {
   try {
-    const savedProjects = localStorage.getItem("syncspace-projects");
+    const savedProjects = localStorage.getItem(projectsStorageKey);
 
-    if (!savedProjects) {
-      return defaultProjects;
+    // Migrate Kavya's existing projects from the old shared key.
+    // User ID 1 is Kavya's account in the current database.
+    const legacyProjects =
+      String(user?.userId) === "1"
+        ? localStorage.getItem("syncspace-projects")
+        : null;
+
+    const projectsToLoad = savedProjects || legacyProjects;
+
+    if (!projectsToLoad) {
+      return String(user?.userId) === "1" ? defaultProjects : [];
     }
 
-    const parsedProjects = JSON.parse(savedProjects);
+    const parsedProjects = JSON.parse(projectsToLoad);
 
     if (!Array.isArray(parsedProjects)) {
-      return defaultProjects;
+      return String(user?.userId) === "1" ? defaultProjects : [];
     }
 
-    // Give older projects an ID if they don't have one
     return parsedProjects.map((project, index) => ({
       ...project,
       id:
@@ -277,11 +348,75 @@ function Dashboard() {
     }));
   } catch (error) {
     console.error("Error loading projects:", error);
-    return defaultProjects;
+    return [];
   }
 });
 
   const [showModal, setShowModal] = useState(false);
+  const [workspaceLoadError, setWorkspaceLoadError] = useState("");
+  const [isLoadingWorkspaces, setIsLoadingWorkspaces] = useState(false);
+
+  // The server is the source of truth for workspace membership. Local storage
+  // only supplies presentation metadata for the existing project cards.
+  useEffect(() => {
+    if (!user?.userId) return;
+    let cancelled = false;
+
+    const loadMyWorkspaces = async () => {
+      setIsLoadingWorkspaces(true);
+      setWorkspaceLoadError("");
+      try {
+        const response = await authFetch("http://localhost:8080/api/workspaces");
+        if (!response.ok) {
+          const message = await response.text();
+          throw new Error(message || `Workspace list failed (${response.status})`);
+        }
+        const serverWorkspaces = await response.json();
+        if (!Array.isArray(serverWorkspaces)) {
+          throw new Error("The workspace list endpoint did not return a list.");
+        }
+        if (cancelled) return;
+
+        const currentProjects = (() => {
+          try {
+            const saved = JSON.parse(localStorage.getItem(projectsStorageKey) || "[]");
+            return Array.isArray(saved) ? saved : [];
+          } catch {
+            return [];
+          }
+        })();
+        const metadataById = new Map(currentProjects.map((item) => [String(item.id), item]));
+        const merged = serverWorkspaces.map((workspace) => {
+          const id = String(workspace.id ?? workspace.workspaceId);
+          const metadata = metadataById.get(id) || {};
+          return {
+            ...metadata,
+            id,
+            name: workspace.name || metadata.name || "Untitled workspace",
+            category: metadata.category || "Engineering",
+            description: metadata.description || "Shared SyncSpace workspace.",
+            progress: metadata.progress ?? 0,
+            status: metadata.status || "Active",
+            color: metadata.color || "bg-[#C7DDD0]",
+            icon: metadata.icon || "✳",
+            iconColor: metadata.iconColor || "text-emerald-700",
+            due: metadata.due || "Not scheduled",
+            members: metadata.members || [],
+          };
+        });
+        setProjectList(merged);
+        localStorage.setItem(projectsStorageKey, JSON.stringify(merged));
+      } catch (error) {
+        console.error("Could not load workspaces from server:", error);
+        if (!cancelled) setWorkspaceLoadError(error.message);
+      } finally {
+        if (!cancelled) setIsLoadingWorkspaces(false);
+      }
+    };
+
+    loadMyWorkspaces();
+    return () => { cancelled = true; };
+  }, [authFetch, projectsStorageKey, user?.userId]);
 
   const [newProject, setNewProject] = useState({
     name: "",
@@ -298,11 +433,15 @@ function Dashboard() {
   ];
 
   useEffect(() => {
-    localStorage.setItem(
-      "syncspace-projects",
-      JSON.stringify(projectList)
-    );
-  }, [projectList]);
+  if (!user?.userId) return;
+
+  localStorage.setItem(
+    projectsStorageKey,
+    JSON.stringify(projectList)
+  );
+}, [projectList, projectsStorageKey, user?.userId]);
+
+
 
   const filteredProjects = projectList.filter((project) => {
     const matchesCategory =
@@ -319,22 +458,40 @@ function Dashboard() {
     return matchesCategory && matchesSearch;
   });
 
-  const handleCreateProject = (e) => {
-    e.preventDefault();
+  const handleCreateProject = async (e) => {
+  e.preventDefault();
 
-    if (!newProject.name.trim()) return;
+  if (!newProject.name.trim()) return;
 
-    const project = {
-      id: crypto.randomUUID(),
-      ...newProject,
-      progress: 0,
-      status: "Planning",
-      color: "bg-[#C7DDD0]",
-      icon: "✳",
-      iconColor: "text-emerald-700",
-      due: "Not scheduled",
-      members: ["K"],
-    };
+  const project = {
+    id: crypto.randomUUID(),
+    ...newProject,
+    progress: 0,
+    status: "Planning",
+    color: "bg-[#C7DDD0]",
+    icon: "✳",
+    iconColor: "text-emerald-700",
+    due: "Not scheduled",
+    members: [(user?.name || user?.email || "U").charAt(0).toUpperCase()],
+  };
+
+  try {
+    const response = await authFetch(
+      "http://localhost:8080/api/workspaces",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: project.id,
+          name: project.name,
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      const error = await response.text();
+      throw new Error(error || "Could not create workspace");
+    }
 
     setProjectList((prev) => [project, ...prev]);
 
@@ -347,7 +504,12 @@ function Dashboard() {
     setActiveFilter("All");
     setSearchQuery("");
     setShowModal(false);
-  };
+
+  } catch (error) {
+    console.error("Project creation failed:", error);
+    alert("Could not create project. Please try again.");
+  }
+};
 
   return (
     <div className="min-h-screen bg-[#F0D9BA] p-3 md:p-5">
@@ -394,6 +556,12 @@ function Dashboard() {
             </div>
           </header>
 
+          {workspaceLoadError && (
+            <div className="mb-4 rounded-xl border border-[#E9B8B2] bg-[#FBE8E5] px-4 py-3 text-xs text-[#A64F4A]">
+              Could not refresh shared workspaces: {workspaceLoadError}. Your locally saved projects are still shown.
+            </div>
+          )}
+
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
               {filters.map((filter) => (
@@ -411,8 +579,9 @@ function Dashboard() {
               ))}
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-[#81715F]">
-              <span>{filteredProjects.length} projects</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#81715F]">
+              {isLoadingWorkspaces && <span>Syncing workspaces…</span>}
+              {!isLoadingWorkspaces && <span>{filteredProjects.length} workspaces</span>}
               <Grid2X2 size={16} />
             </div>
           </div>
