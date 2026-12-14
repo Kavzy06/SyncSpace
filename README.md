@@ -130,7 +130,7 @@ SyncSpace uses REST APIs for standard application operations and WebSockets for 
 ## 📸 Screenshots
 
 ### Dashboard
-![SyncSpace Dashboard](screenshots/Dashboard.png)
+![SyncSpace Dashboard](screenshots/Dashboard-new.png)
 
 ### Task Management
 ![Task Management](screenshots/tasks.png)
