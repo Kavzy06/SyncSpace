@@ -127,6 +127,26 @@ SyncSpace uses REST APIs for standard application operations and WebSockets for 
 - STOMP over WebSockets enables live task updates, activity updates, comments, and workspace presence.
 - PostgreSQL stores persistent application data.
 
+## 📸 Screenshots
+
+### Dashboard
+![SyncSpace Dashboard](screenshots/Dashboard.png)
+
+### Task Management
+![Task Management](screenshots/tasks.png)
+
+### Project Creation
+![Collaboration](screenshots/prjcreation.png)
+
+### Authentication
+![Authentication](screenshots/authentication.png)
+
+### Task Creation
+![Task creation](screenshots/taskcreation.png)
+
+### Performance tracker
+![Performance Tracker](screenshots/Performance.png)
+
 ## Future Improvements
 
 - Automated backend and frontend testing.
